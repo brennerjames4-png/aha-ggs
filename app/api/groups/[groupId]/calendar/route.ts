@@ -1,9 +1,10 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getRequiredUser } from '@/lib/auth-helpers';
 import { getGroup, getMemberInfos, getAllScoreDatesBatch } from '@/lib/redis';
-import { buildDailyResult, getDailyTotal } from '@/lib/scoring';
+import { buildDailyResult, getWeeklyStandings } from '@/lib/scoring';
 import { getScoresForDates, checkGroupRevealBatch } from '@/lib/redis';
-import { GroupId, UserId } from '@/lib/types';
+import { getWeekRange, parseDate, formatDateKey, getTodayKey } from '@/lib/dates';
+import { GroupId } from '@/lib/types';
 
 // GET - calendar data for a group
 // ?month=YYYY-MM (optional, defaults to current month)
@@ -43,8 +44,6 @@ export async function GET(
     const currentMonth = `${now.getUTCFullYear()}-${String(now.getUTCMonth() + 1).padStart(2, '0')}`;
     const requestedMonth = searchParams.get('month') || currentMonth;
 
-    // Validate the requested month is available
-    // (allow current month even if no data yet)
     const groupCreatedMonth = group.createdAt
       ? group.createdAt.substring(0, 7)
       : availableMonths[0] || currentMonth;
@@ -53,7 +52,7 @@ export async function GET(
     const monthDates = allDates.filter(d => d.startsWith(requestedMonth));
 
     // Build daily summaries for those dates
-    let dateSummaries: Record<string, {
+    const dateSummaries: Record<string, {
       revealed: boolean;
       winner: string | null;
       gdWinners: string[];
@@ -86,6 +85,60 @@ export async function GET(
 
     const memberInfos = await getMemberInfos(group.members);
 
+    // Compute weekly winners for all weeks that overlap with this month
+    const [yearNum, monthNum] = requestedMonth.split('-').map(Number);
+    const firstOfMonth = new Date(Date.UTC(yearNum, monthNum - 1, 1));
+    const lastOfMonth = new Date(Date.UTC(yearNum, monthNum, 0)); // last day
+
+    // Find all distinct weeks that overlap with this month
+    const weeksInMonth: { start: string; end: string; dates: string[] }[] = [];
+    const seenWeekStarts = new Set<string>();
+    const cursor = new Date(firstOfMonth);
+    while (cursor <= lastOfMonth) {
+      const week = getWeekRange(cursor);
+      if (!seenWeekStarts.has(week.start)) {
+        seenWeekStarts.add(week.start);
+        weeksInMonth.push(week);
+      }
+      cursor.setUTCDate(cursor.getUTCDate() + 1);
+    }
+
+    // Current week start
+    const todayKey = getTodayKey();
+    const currentWeek = getWeekRange(new Date());
+    const currentWeekStart = currentWeek.start;
+
+    // Compute standings for each week (except current week)
+    const weeklyWinners: Record<string, {
+      winner: string | null;
+      winnerName: string | null;
+      winnerAvatar: string | null;
+      isCurrentWeek: boolean;
+    }> = {};
+
+    for (const week of weeksInMonth) {
+      const isCurrentWeek = week.start === currentWeekStart;
+      if (isCurrentWeek) {
+        weeklyWinners[week.start] = {
+          winner: null,
+          winnerName: null,
+          winnerAvatar: null,
+          isCurrentWeek: true,
+        };
+      } else {
+        const standings = await getWeeklyStandings(
+          group.members, week.dates, groupId as GroupId, memberInfos
+        );
+        const weekWinner = standings.find(s => s.isWeekWinner);
+        weeklyWinners[week.start] = {
+          winner: weekWinner?.userId || null,
+          winnerName: weekWinner?.displayName || null,
+          winnerAvatar: weekWinner?.avatarUrl || null,
+          isCurrentWeek: false,
+        };
+      }
+    }
+
     return NextResponse.json({
       month: requestedMonth,
       availableMonths,
@@ -94,6 +147,7 @@ export async function GET(
       dates: dateSummaries,
       memberInfos,
       members: group.members,
+      weeklyWinners,
     }, {
       headers: { 'Cache-Control': 'private, max-age=30, stale-while-revalidate=60' },
     });

@@ -85,6 +85,7 @@ export default function GroupCalendar() {
             dates={calendarData.dates}
             memberInfos={calendarData.memberInfos}
             members={calendarData.members}
+            weeklyWinners={calendarData.weeklyWinners || {}}
             onMonthChange={handleMonthChange}
           />
         ) : (

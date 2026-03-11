@@ -21,6 +21,13 @@ interface MemberInfo {
   avatarUrl: string | null;
 }
 
+interface WeekWinner {
+  winner: string | null;
+  winnerName: string | null;
+  winnerAvatar: string | null;
+  isCurrentWeek: boolean;
+}
+
 interface CalendarProps {
   month: string; // YYYY-MM
   availableMonths: string[];
@@ -28,6 +35,7 @@ interface CalendarProps {
   dates: Record<string, DateSummary>;
   memberInfos: Record<string, MemberInfo>;
   members: string[];
+  weeklyWinners: Record<string, WeekWinner>;
   onMonthChange: (month: string) => void;
 }
 
@@ -36,14 +44,31 @@ const MONTH_NAMES = [
   'July', 'August', 'September', 'October', 'November', 'December',
 ];
 
-const DAY_LABELS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+// Sat-Fri order to match the game week
+const DAY_LABELS = ['Sat', 'Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri'];
 
 function getDaysInMonth(year: number, month: number): number {
   return new Date(Date.UTC(year, month + 1, 0)).getUTCDate();
 }
 
-function getFirstDayOfWeek(year: number, month: number): number {
-  return new Date(Date.UTC(year, month, 1)).getUTCDay();
+/** Returns the offset for the 1st of the month in Sat-based indexing (0=Sat, 1=Sun, ..., 6=Fri) */
+function getSatBasedOffset(year: number, month: number): number {
+  const dow = new Date(Date.UTC(year, month, 1)).getUTCDay(); // 0=Sun..6=Sat
+  return (dow + 1) % 7; // Sat=0, Sun=1, Mon=2, ... Fri=6
+}
+
+/** Get the week-start (Saturday) date key for a given date */
+function getWeekStartForDate(dateKey: string): string {
+  const [y, m, d] = dateKey.split('-').map(Number);
+  const date = new Date(Date.UTC(y, m - 1, d));
+  const dow = date.getUTCDay();
+  const daysSinceSat = (dow + 1) % 7;
+  const sat = new Date(date);
+  sat.setUTCDate(sat.getUTCDate() - daysSinceSat);
+  const sy = sat.getUTCFullYear();
+  const sm = String(sat.getUTCMonth() + 1).padStart(2, '0');
+  const sd = String(sat.getUTCDate()).padStart(2, '0');
+  return `${sy}-${sm}-${sd}`;
 }
 
 export default function Calendar({
@@ -53,6 +78,7 @@ export default function Calendar({
   dates,
   memberInfos,
   members,
+  weeklyWinners,
   onMonthChange,
 }: CalendarProps) {
   const [selectedDate, setSelectedDate] = useState<string | null>(null);
@@ -61,7 +87,7 @@ export default function Calendar({
   const year = parseInt(yearStr);
   const monthIdx = parseInt(monthStr) - 1;
   const daysInMonth = getDaysInMonth(year, monthIdx);
-  const firstDay = getFirstDayOfWeek(year, monthIdx);
+  const offset = getSatBasedOffset(year, monthIdx);
 
   const currentMonthIdx = availableMonths.indexOf(month);
   const canGoPrev = currentMonthIdx > 0;
@@ -81,23 +107,44 @@ export default function Calendar({
     }
   }
 
-  // Build calendar grid
-  const cells: (number | null)[] = [];
-  for (let i = 0; i < firstDay; i++) cells.push(null);
-  for (let d = 1; d <= daysInMonth; d++) cells.push(d);
-  // Pad to complete the last row
-  while (cells.length % 7 !== 0) cells.push(null);
-
   function getDateKey(day: number): string {
     return `${yearStr}-${monthStr}-${String(day).padStart(2, '0')}`;
+  }
+
+  // Build rows: each row = one Sat-Fri week
+  const rows: (number | null)[][] = [];
+  let currentRow: (number | null)[] = [];
+
+  // Leading empties
+  for (let i = 0; i < offset; i++) currentRow.push(null);
+
+  for (let d = 1; d <= daysInMonth; d++) {
+    currentRow.push(d);
+    if (currentRow.length === 7) {
+      rows.push(currentRow);
+      currentRow = [];
+    }
+  }
+
+  // Pad the last row
+  if (currentRow.length > 0) {
+    while (currentRow.length < 7) currentRow.push(null);
+    rows.push(currentRow);
+  }
+
+  // For each row, find the week-start Saturday to look up the winner
+  function getRowWeekStart(row: (number | null)[]): string | null {
+    const firstDay = row.find(d => d !== null);
+    if (firstDay == null) return null;
+    return getWeekStartForDate(getDateKey(firstDay));
   }
 
   const selectedData = selectedDate ? dates[selectedDate] : null;
 
   return (
     <div className="space-y-4">
-      {/* Month navigation */}
       <div className="glass-card p-4">
+        {/* Month navigation */}
         <div className="flex items-center justify-between mb-4">
           <button
             onClick={goPrev}
@@ -130,61 +177,111 @@ export default function Calendar({
           </button>
         </div>
 
-        {/* Day headers */}
-        <div className="grid grid-cols-7 gap-1 mb-1">
-          {DAY_LABELS.map(label => (
-            <div key={label} className="text-center text-xs font-medium text-text-secondary py-1">
-              {label}
-            </div>
-          ))}
+        {/* Day headers + Winner column */}
+        <div className="flex gap-1 mb-1">
+          <div className="grid grid-cols-7 gap-1 flex-1 min-w-0">
+            {DAY_LABELS.map(label => (
+              <div key={label} className="text-center text-xs font-medium text-text-secondary py-1">
+                {label}
+              </div>
+            ))}
+          </div>
+          <div className="w-24 sm:w-32 text-center text-xs font-medium text-text-secondary py-1 shrink-0">
+            Winner
+          </div>
         </div>
 
-        {/* Calendar grid */}
-        <div className="grid grid-cols-7 gap-1">
-          {cells.map((day, i) => {
-            if (day === null) {
-              return <div key={`empty-${i}`} className="aspect-square" />;
-            }
-
-            const dateKey = getDateKey(day);
-            const data = dates[dateKey];
-            const hasData = !!data;
-            const isRevealed = data?.revealed || false;
-            const isSelected = selectedDate === dateKey;
-            const isToday = dateKey === new Date().toISOString().substring(0, 10);
+        {/* Calendar rows */}
+        <div className="space-y-1">
+          {rows.map((row, rowIdx) => {
+            const weekStart = getRowWeekStart(row);
+            const weekWinner = weekStart ? weeklyWinners[weekStart] : null;
 
             return (
-              <button
-                key={dateKey}
-                onClick={() => hasData ? setSelectedDate(isSelected ? null : dateKey) : undefined}
-                className={`aspect-square rounded-lg flex flex-col items-center justify-center text-sm transition-all relative ${
-                  isSelected
-                    ? 'bg-accent-green/20 ring-1 ring-accent-green/50'
-                    : hasData
-                      ? 'hover:bg-bg-secondary cursor-pointer'
-                      : 'cursor-default'
-                } ${isToday ? 'ring-1 ring-accent-blue/40' : ''}`}
-              >
-                <span className={`${
-                  hasData ? 'text-text-primary font-medium' : 'text-text-secondary/40'
-                }`}>
-                  {day}
-                </span>
-                {/* Indicators */}
-                {hasData && (
-                  <div className="flex gap-0.5 mt-0.5">
-                    {isRevealed && data.winner && (
-                      <div className="w-1.5 h-1.5 rounded-full bg-accent-green" title="Winner decided" />
-                    )}
-                    {isRevealed && data.gdWinners.length > 0 && (
-                      <div className="w-1.5 h-1.5 rounded-full bg-accent-amber" title="GD awarded" />
-                    )}
-                    {!isRevealed && (
-                      <div className="w-1.5 h-1.5 rounded-full bg-text-secondary/40" title="Pending reveal" />
-                    )}
-                  </div>
-                )}
-              </button>
+              <div key={rowIdx} className="flex gap-1">
+                {/* 7 day cells */}
+                <div className="grid grid-cols-7 gap-1 flex-1 min-w-0">
+                  {row.map((day, colIdx) => {
+                    if (day === null) {
+                      return <div key={`empty-${rowIdx}-${colIdx}`} className="aspect-square" />;
+                    }
+
+                    const dateKey = getDateKey(day);
+                    const data = dates[dateKey];
+                    const hasData = !!data;
+                    const isRevealed = data?.revealed || false;
+                    const isSelected = selectedDate === dateKey;
+                    const todayStr = new Date().toISOString().substring(0, 10);
+                    const isToday = dateKey === todayStr;
+
+                    return (
+                      <button
+                        key={dateKey}
+                        onClick={() => hasData ? setSelectedDate(isSelected ? null : dateKey) : undefined}
+                        className={`aspect-square rounded-lg flex flex-col items-center justify-center text-sm transition-all relative ${
+                          isSelected
+                            ? 'bg-accent-green/20 ring-1 ring-accent-green/50'
+                            : hasData
+                              ? 'hover:bg-bg-secondary cursor-pointer'
+                              : 'cursor-default'
+                        } ${isToday ? 'ring-1 ring-accent-blue/40' : ''}`}
+                      >
+                        <span className={`${
+                          hasData ? 'text-text-primary font-medium' : 'text-text-secondary/40'
+                        }`}>
+                          {day}
+                        </span>
+                        {hasData && (
+                          <div className="flex gap-0.5 mt-0.5">
+                            {isRevealed && data.winner && (
+                              <div className="w-1.5 h-1.5 rounded-full bg-accent-green" title="Winner decided" />
+                            )}
+                            {isRevealed && data.gdWinners.length > 0 && (
+                              <div className="w-1.5 h-1.5 rounded-full bg-accent-amber" title="GD awarded" />
+                            )}
+                            {!isRevealed && (
+                              <div className="w-1.5 h-1.5 rounded-full bg-text-secondary/40" title="Pending reveal" />
+                            )}
+                          </div>
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {/* Week winner column */}
+                <div className="w-24 sm:w-32 flex items-center justify-center shrink-0">
+                  {weekWinner && !weekWinner.isCurrentWeek && weekWinner.winner ? (
+                    <div className="flex items-center gap-1.5 px-1">
+                      {weekWinner.winnerAvatar ? (
+                        <img
+                          src={weekWinner.winnerAvatar}
+                          alt=""
+                          className="w-5 h-5 rounded-full shrink-0"
+                        />
+                      ) : (
+                        <div
+                          className="w-5 h-5 rounded-full flex items-center justify-center text-[10px] font-bold shrink-0"
+                          style={{
+                            backgroundColor: `${getMemberColor(members.indexOf(weekWinner.winner))}20`,
+                            color: getMemberColor(members.indexOf(weekWinner.winner)),
+                          }}
+                        >
+                          {weekWinner.winnerName?.[0] || '?'}
+                        </div>
+                      )}
+                      <span className="text-xs text-text-primary font-medium truncate hidden sm:inline">
+                        {weekWinner.winnerName}
+                      </span>
+                      <span className="text-xs shrink-0">👑</span>
+                    </div>
+                  ) : weekWinner && weekWinner.isCurrentWeek ? (
+                    <span className="text-[10px] sm:text-xs text-text-secondary/50 italic">In progress</span>
+                  ) : weekWinner && !weekWinner.winner ? (
+                    <span className="text-xs text-text-secondary/50">—</span>
+                  ) : null}
+                </div>
+              </div>
             );
           })}
         </div>
