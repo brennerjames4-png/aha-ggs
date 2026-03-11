@@ -164,7 +164,7 @@ export interface DailyResult {
   date: string;
   scores: Record<string, { rounds: [number, number, number]; total: number } | null>; // keyed by UserId
   winner: UserId | null;
-  gdWinner: UserId | null;
+  gdWinners: UserId[];
   revealed: boolean;
   submittedCount: number;
   totalMembers: number;

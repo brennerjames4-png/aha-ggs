@@ -42,7 +42,7 @@ export function buildDailyResult(
   }
 
   let winner: UserId | null = null;
-  let gdWinner: UserId | null = null;
+  let gdWinners: UserId[] = [];
 
   if (revealed) {
     const totals = memberIds
@@ -57,28 +57,28 @@ export function buildDailyResult(
     }
 
     let bestSingleRound = -1;
-    const gdWinners: UserId[] = [];
+    const gdCandidates: UserId[] = [];
     for (const id of memberIds) {
       const score = scores[id];
       if (score?.submitted) {
         const best = Math.max(...score.rounds);
         if (best > bestSingleRound) {
           bestSingleRound = best;
-          gdWinners.length = 0;
-          gdWinners.push(id);
+          gdCandidates.length = 0;
+          gdCandidates.push(id);
         } else if (best === bestSingleRound) {
-          gdWinners.push(id);
+          gdCandidates.push(id);
         }
       }
     }
-    gdWinner = gdWinners.length === 1 ? gdWinners[0] : null;
+    gdWinners = gdCandidates;
   }
 
   return {
     date: dateKey,
     scores: resultScores,
     winner,
-    gdWinner,
+    gdWinners,
     revealed,
     submittedCount,
     totalMembers: memberIds.length,
@@ -143,8 +143,11 @@ export async function getWeeklyStandings(
     if (result.winner) {
       standings[result.winner].daysWon++;
     }
-    if (result.gdWinner) {
-      standings[result.gdWinner].gdPoints++;
+    if (result.gdWinners.length > 0) {
+      const share = 1 / result.gdWinners.length;
+      for (const gd of result.gdWinners) {
+        standings[gd].gdPoints += share;
+      }
     }
 
     for (const id of memberIds) {
@@ -257,8 +260,11 @@ export async function getPlayerStatsForGroup(
     if (result.winner) {
       stats[result.winner].daysWon++;
     }
-    if (result.gdWinner) {
-      stats[result.gdWinner].gdPoints++;
+    if (result.gdWinners.length > 0) {
+      const share = 1 / result.gdWinners.length;
+      for (const gd of result.gdWinners) {
+        stats[gd].gdPoints += share;
+      }
     }
 
     for (const id of memberIds) {
@@ -297,7 +303,12 @@ export async function getPlayerStatsForGroup(
       const result = buildDailyResult(dateKey, memberIds, scores, true);
 
       if (result.winner) weekStandings[result.winner].daysWon++;
-      if (result.gdWinner) weekStandings[result.gdWinner].gdPoints++;
+      if (result.gdWinners.length > 0) {
+        const share = 1 / result.gdWinners.length;
+        for (const gd of result.gdWinners) {
+          weekStandings[gd].gdPoints += share;
+        }
+      }
 
       for (const id of memberIds) {
         const score = scores[id];

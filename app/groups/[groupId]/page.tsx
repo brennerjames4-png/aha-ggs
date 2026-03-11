@@ -94,12 +94,18 @@ export default function GroupDashboard() {
               {memberIds.length} member{memberIds.length !== 1 ? 's' : ''}
             </p>
           </div>
-          <div className="flex gap-2">
+          <div className="flex gap-2 flex-wrap">
             <button
               onClick={() => router.push(`/groups/${groupId}/leaderboard`)}
               className="px-3 py-1.5 rounded-lg bg-bg-secondary border border-border-main text-text-secondary text-sm hover:text-text-primary transition-all"
             >
               Leaderboard
+            </button>
+            <button
+              onClick={() => router.push(`/groups/${groupId}/calendar`)}
+              className="px-3 py-1.5 rounded-lg bg-bg-secondary border border-border-main text-text-secondary text-sm hover:text-text-primary transition-all"
+            >
+              Calendar
             </button>
             <button
               onClick={() => router.push(`/groups/${groupId}/history`)}
@@ -153,7 +159,7 @@ export default function GroupDashboard() {
                       total={scoreData.total}
                       rank={index + 1}
                       isWinner={todayResult.winner === id}
-                      isGdWinner={todayResult.gdWinner === id}
+                      isGdWinner={todayResult.gdWinners?.includes(id)}
                     />
                   );
                 })}

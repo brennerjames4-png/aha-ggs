@@ -86,7 +86,7 @@ export default function GroupHistory() {
                     <StatsCard label="Games" value={stat.gamesPlayed} />
                     <StatsCard label="Days Won" value={stat.daysWon} />
                     <StatsCard label="Weeks Won" value={stat.weeksWon} />
-                    <StatsCard label="GD Points" value={stat.gdPoints} />
+                    <StatsCard label="GD Points" value={Number.isInteger(stat.gdPoints) ? stat.gdPoints : stat.gdPoints.toFixed(2)} />
                     <StatsCard label="Avg Daily" value={stat.averageDaily.toLocaleString()} />
                     <StatsCard label="Best Daily" value={stat.bestDaily.toLocaleString()} />
                     <StatsCard label="Best Round" value={stat.bestRound.toLocaleString()} />

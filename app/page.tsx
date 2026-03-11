@@ -280,7 +280,7 @@ export default function Dashboard() {
                           total={scoreData.total}
                           rank={i + 1}
                           isWinner={todayResult.winner === id}
-                          isGdWinner={todayResult.gdWinner === id}
+                          isGdWinner={todayResult.gdWinners?.includes(id)}
                           delay={i}
                         />
                       );

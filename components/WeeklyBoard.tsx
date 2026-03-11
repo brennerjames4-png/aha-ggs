@@ -90,7 +90,7 @@ export default function WeeklyBoard({ standings, memberIds, weekLabel, compact =
                 </div>
                 <div>
                   <p className="text-lg font-bold text-accent-amber">
-                    {s.gdPoints}
+                    {Number.isInteger(s.gdPoints) ? s.gdPoints : s.gdPoints.toFixed(2)}
                   </p>
                   <p className="text-xs text-text-secondary">GD</p>
                 </div>
