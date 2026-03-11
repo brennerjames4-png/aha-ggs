@@ -266,6 +266,11 @@ export async function getScoresForDates(
 /**
  * Batch check reveal status for multiple dates given a group's members.
  * Returns a map of date -> boolean.
+ *
+ * A date is revealed if:
+ *  - All members submitted (original behavior), OR
+ *  - The date is in the past and at least one member submitted
+ *    (so partial-submission days still count)
  */
 export async function checkGroupRevealBatch(
   members: UserId[],
@@ -280,10 +285,18 @@ export async function checkGroupRevealBatch(
   }
   const results = await pipeline.exec();
 
+  // Today's date key for comparison
+  const now = new Date();
+  const todayKey = `${now.getUTCFullYear()}-${String(now.getUTCMonth() + 1).padStart(2, '0')}-${String(now.getUTCDate()).padStart(2, '0')}`;
+
   const out: Record<string, boolean> = {};
   dates.forEach((date, i) => {
     const submitters = new Set(results[i] as string[]);
-    out[date] = members.every(m => submitters.has(m));
+    const allSubmitted = members.every(m => submitters.has(m));
+    const hasAnySubmission = members.some(m => submitters.has(m));
+    const isPast = date < todayKey;
+
+    out[date] = allSubmitted || (isPast && hasAnySubmission);
   });
 
   return out;

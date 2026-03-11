@@ -47,6 +47,12 @@ const MONTH_NAMES = [
 // Sat-Fri order to match the game week
 const DAY_LABELS = ['Sat', 'Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri'];
 
+interface CalendarCell {
+  dateKey: string;
+  day: number;
+  isCurrentMonth: boolean;
+}
+
 function getDaysInMonth(year: number, month: number): number {
   return new Date(Date.UTC(year, month + 1, 0)).getUTCDate();
 }
@@ -57,7 +63,14 @@ function getSatBasedOffset(year: number, month: number): number {
   return (dow + 1) % 7; // Sat=0, Sun=1, Mon=2, ... Fri=6
 }
 
-/** Get the week-start (Saturday) date key for a given date */
+function toDateKey(date: Date): string {
+  const y = date.getUTCFullYear();
+  const m = String(date.getUTCMonth() + 1).padStart(2, '0');
+  const d = String(date.getUTCDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+/** Get the week-start (Saturday) date key for a given date key */
 function getWeekStartForDate(dateKey: string): string {
   const [y, m, d] = dateKey.split('-').map(Number);
   const date = new Date(Date.UTC(y, m - 1, d));
@@ -65,10 +78,7 @@ function getWeekStartForDate(dateKey: string): string {
   const daysSinceSat = (dow + 1) % 7;
   const sat = new Date(date);
   sat.setUTCDate(sat.getUTCDate() - daysSinceSat);
-  const sy = sat.getUTCFullYear();
-  const sm = String(sat.getUTCMonth() + 1).padStart(2, '0');
-  const sd = String(sat.getUTCDate()).padStart(2, '0');
-  return `${sy}-${sm}-${sd}`;
+  return toDateKey(sat);
 }
 
 export default function Calendar({
@@ -107,36 +117,45 @@ export default function Calendar({
     }
   }
 
-  function getDateKey(day: number): string {
-    return `${yearStr}-${monthStr}-${String(day).padStart(2, '0')}`;
+  // Build rows: each row = one full Sat-Fri week
+  // Overflow days from prev/next month are included so every week is complete
+  const rows: CalendarCell[][] = [];
+  let currentRow: CalendarCell[] = [];
+
+  // Fill leading cells with days from the previous month
+  if (offset > 0) {
+    const prevMonthDate = new Date(Date.UTC(year, monthIdx, 0)); // last day of prev month
+    const prevMonthLastDay = prevMonthDate.getUTCDate();
+    for (let i = offset - 1; i >= 0; i--) {
+      const d = new Date(Date.UTC(year, monthIdx, 0));
+      d.setUTCDate(prevMonthLastDay - i);
+      currentRow.push({ dateKey: toDateKey(d), day: d.getUTCDate(), isCurrentMonth: false });
+    }
   }
 
-  // Build rows: each row = one Sat-Fri week
-  const rows: (number | null)[][] = [];
-  let currentRow: (number | null)[] = [];
-
-  // Leading empties
-  for (let i = 0; i < offset; i++) currentRow.push(null);
-
+  // Current month days
   for (let d = 1; d <= daysInMonth; d++) {
-    currentRow.push(d);
+    const dateKey = `${yearStr}-${monthStr}-${String(d).padStart(2, '0')}`;
+    currentRow.push({ dateKey, day: d, isCurrentMonth: true });
     if (currentRow.length === 7) {
       rows.push(currentRow);
       currentRow = [];
     }
   }
 
-  // Pad the last row
+  // Fill trailing cells with days from the next month
   if (currentRow.length > 0) {
-    while (currentRow.length < 7) currentRow.push(null);
+    let nextDay = 1;
+    while (currentRow.length < 7) {
+      const d = new Date(Date.UTC(year, monthIdx + 1, nextDay));
+      currentRow.push({ dateKey: toDateKey(d), day: d.getUTCDate(), isCurrentMonth: false });
+      nextDay++;
+    }
     rows.push(currentRow);
   }
 
-  // For each row, find the week-start Saturday to look up the winner
-  function getRowWeekStart(row: (number | null)[]): string | null {
-    const firstDay = row.find(d => d !== null);
-    if (firstDay == null) return null;
-    return getWeekStartForDate(getDateKey(firstDay));
+  function getRowWeekStart(row: CalendarCell[]): string {
+    return getWeekStartForDate(row[0].dateKey);
   }
 
   const selectedData = selectedDate ? dates[selectedDate] : null;
@@ -195,18 +214,14 @@ export default function Calendar({
         <div className="space-y-1">
           {rows.map((row, rowIdx) => {
             const weekStart = getRowWeekStart(row);
-            const weekWinner = weekStart ? weeklyWinners[weekStart] : null;
+            const weekWinner = weeklyWinners[weekStart] || null;
 
             return (
               <div key={rowIdx} className="flex gap-1">
                 {/* 7 day cells */}
                 <div className="grid grid-cols-7 gap-1 flex-1 min-w-0">
-                  {row.map((day, colIdx) => {
-                    if (day === null) {
-                      return <div key={`empty-${rowIdx}-${colIdx}`} className="aspect-square" />;
-                    }
-
-                    const dateKey = getDateKey(day);
+                  {row.map((cell) => {
+                    const { dateKey, day, isCurrentMonth } = cell;
                     const data = dates[dateKey];
                     const hasData = !!data;
                     const isRevealed = data?.revealed || false;
@@ -227,7 +242,11 @@ export default function Calendar({
                         } ${isToday ? 'ring-1 ring-accent-blue/40' : ''}`}
                       >
                         <span className={`${
-                          hasData ? 'text-text-primary font-medium' : 'text-text-secondary/40'
+                          !isCurrentMonth
+                            ? 'text-text-secondary/25'
+                            : hasData
+                              ? 'text-text-primary font-medium'
+                              : 'text-text-secondary/40'
                         }`}>
                           {day}
                         </span>

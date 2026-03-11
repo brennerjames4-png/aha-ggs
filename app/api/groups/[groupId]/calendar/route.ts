@@ -48,10 +48,26 @@ export async function GET(
       ? group.createdAt.substring(0, 7)
       : availableMonths[0] || currentMonth;
 
-    // Get dates in the requested month that have any data
-    const monthDates = allDates.filter(d => d.startsWith(requestedMonth));
+    // Compute the visible date range (including overflow into prev/next months)
+    const [yearNum0, monthNum0] = requestedMonth.split('-').map(Number);
+    const firstOfMonthDate = new Date(Date.UTC(yearNum0, monthNum0 - 1, 1));
+    const firstDow = firstOfMonthDate.getUTCDay(); // 0=Sun..6=Sat
+    const satOffset = (firstDow + 1) % 7; // days to go back to reach Saturday
+    const visibleStart = new Date(firstOfMonthDate);
+    visibleStart.setUTCDate(visibleStart.getUTCDate() - satOffset);
 
-    // Build daily summaries for those dates
+    const lastOfMonthDate = new Date(Date.UTC(yearNum0, monthNum0, 0));
+    const lastDow = lastOfMonthDate.getUTCDay();
+    const daysToFriday = (5 - lastDow + 7) % 7; // days forward to reach Friday
+    const visibleEnd = new Date(lastOfMonthDate);
+    visibleEnd.setUTCDate(visibleEnd.getUTCDate() + daysToFriday);
+
+    // Filter all dates that fall within the visible range
+    const visibleStartKey = formatDateKey(visibleStart);
+    const visibleEndKey = formatDateKey(visibleEnd);
+    const visibleDates = allDates.filter(d => d >= visibleStartKey && d <= visibleEndKey);
+
+    // Build daily summaries for visible dates
     const dateSummaries: Record<string, {
       revealed: boolean;
       winner: string | null;
@@ -61,13 +77,13 @@ export async function GET(
       scores?: Record<string, { rounds: [number, number, number]; total: number } | null>;
     }> = {};
 
-    if (monthDates.length > 0) {
+    if (visibleDates.length > 0) {
       const [allScores, revealMap] = await Promise.all([
-        getScoresForDates(monthDates, group.members),
-        checkGroupRevealBatch(group.members, monthDates),
+        getScoresForDates(visibleDates, group.members),
+        checkGroupRevealBatch(group.members, visibleDates),
       ]);
 
-      for (const dateKey of monthDates) {
+      for (const dateKey of visibleDates) {
         const scores = allScores[dateKey];
         const revealed = revealMap[dateKey] || false;
         const result = buildDailyResult(dateKey, group.members, scores, revealed);
@@ -86,15 +102,11 @@ export async function GET(
     const memberInfos = await getMemberInfos(group.members);
 
     // Compute weekly winners for all weeks that overlap with this month
-    const [yearNum, monthNum] = requestedMonth.split('-').map(Number);
-    const firstOfMonth = new Date(Date.UTC(yearNum, monthNum - 1, 1));
-    const lastOfMonth = new Date(Date.UTC(yearNum, monthNum, 0)); // last day
-
-    // Find all distinct weeks that overlap with this month
+    // Reuse the visible range to find weeks
     const weeksInMonth: { start: string; end: string; dates: string[] }[] = [];
     const seenWeekStarts = new Set<string>();
-    const cursor = new Date(firstOfMonth);
-    while (cursor <= lastOfMonth) {
+    const cursor = new Date(visibleStart);
+    while (cursor <= visibleEnd) {
       const week = getWeekRange(cursor);
       if (!seenWeekStarts.has(week.start)) {
         seenWeekStarts.add(week.start);
