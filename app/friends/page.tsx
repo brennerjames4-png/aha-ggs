@@ -6,6 +6,8 @@ import { useRouter } from 'next/navigation';
 import Navbar from '@/components/Navbar';
 import BackButton from '@/components/BackButton';
 import UserSearch from '@/components/UserSearch';
+import ScoreCard from '@/components/ScoreCard';
+import { getMemberColor } from '@/lib/colors';
 
 interface Friend {
   id: string;
@@ -21,19 +23,32 @@ interface FriendRequestItem {
   createdAt: string;
 }
 
+interface FriendScore {
+  id: string;
+  displayName: string;
+  username: string;
+  avatarUrl: string | null;
+  rounds: [number, number, number];
+  total: number;
+}
+
 export default function FriendsPage() {
   const { data: session } = useSession();
   const router = useRouter();
   const [friends, setFriends] = useState<Friend[]>([]);
   const [requests, setRequests] = useState<FriendRequestItem[]>([]);
+  const [friendScores, setFriendScores] = useState<FriendScore[]>([]);
+  const [myScore, setMyScore] = useState<{ rounds: [number, number, number]; total: number } | null>(null);
+  const [hasSubmitted, setHasSubmitted] = useState(false);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
     async function load() {
       try {
-        const [friendsRes, requestsRes] = await Promise.all([
+        const [friendsRes, requestsRes, scoresRes] = await Promise.all([
           fetch('/api/friends'),
           fetch('/api/friends/request'),
+          fetch('/api/friends/scores'),
         ]);
         if (friendsRes.ok) {
           const data = await friendsRes.json();
@@ -42,6 +57,12 @@ export default function FriendsPage() {
         if (requestsRes.ok) {
           const data = await requestsRes.json();
           setRequests(data.requests);
+        }
+        if (scoresRes.ok) {
+          const data = await scoresRes.json();
+          setHasSubmitted(data.submitted);
+          setFriendScores(data.friendScores || []);
+          setMyScore(data.myScore || null);
         }
       } catch {
         // ignore
@@ -77,12 +98,58 @@ export default function FriendsPage() {
     });
   }
 
+  // Build a combined list: me + friends who submitted, sorted by total
+  const allScores: FriendScore[] = [];
+  if (myScore && session?.user) {
+    allScores.push({
+      id: session.user.id || '',
+      displayName: (session.user as any).displayName || session.user.name || 'You',
+      username: (session.user as any).username || '',
+      avatarUrl: session.user.image || null,
+      rounds: myScore.rounds,
+      total: myScore.total,
+    });
+  }
+  allScores.push(...friendScores);
+  allScores.sort((a, b) => b.total - a.total);
+
+  // Build member ID list for consistent coloring
+  const scoreIds = allScores.map(s => s.id);
+
   return (
     <div className="min-h-screen">
       <Navbar user={session?.user || null} />
       <div className="max-w-2xl mx-auto px-4 pt-24 pb-8 space-y-6">
         <BackButton href="/" label="Dashboard" />
         <h1 className="text-2xl font-bold text-text-primary">Friends</h1>
+
+        {/* Today's friend scores */}
+        {hasSubmitted && allScores.length > 0 && (
+          <div>
+            <h2 className="text-lg font-semibold text-text-primary mb-3">Today&apos;s Scores</h2>
+            <div className="grid gap-3 sm:grid-cols-2">
+              {allScores.map((s, index) => (
+                <ScoreCard
+                  key={s.id}
+                  userId={s.id}
+                  displayName={s.id === session?.user?.id ? 'You' : s.displayName}
+                  avatarUrl={s.avatarUrl}
+                  color={getMemberColor(scoreIds.indexOf(s.id))}
+                  rounds={s.rounds}
+                  total={s.total}
+                  rank={index + 1}
+                  isWinner={index === 0 && (allScores.length === 1 || allScores[0].total > allScores[1].total)}
+                  isGdWinner={false}
+                />
+              ))}
+            </div>
+            {friendScores.length === 0 && (
+              <p className="text-sm text-text-secondary mt-2 text-center">
+                None of your friends have submitted yet today.
+              </p>
+            )}
+          </div>
+        )}
 
         {/* Add friend search */}
         <div className="glass-card p-4 relative z-20 overflow-visible">
